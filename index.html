@@ -1,0 +1,595 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Casa Inteligente con Reconocimiento de Audio</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/p5.js/1.7.0/p5.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@latest/dist/tf.min.js"></script>
+    <script src="https://unpkg.com/@tensorflow-models/speech-commands@0.5.4/dist/speech-commands.min.js"></script>
+    <style>
+        body {
+            margin: 0;
+            padding: 20px;
+            font-family: Arial, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+
+        h1 {
+            color: white;
+            text-align: center;
+            margin-bottom: 20px;
+            text-shadow: 2px 2px 4px rgba(0,0,0,0.5);
+        }
+
+        #canvas-container {
+            background: white;
+            border-radius: 15px;
+            padding: 20px;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.3);
+            margin-bottom: 20px;
+        }
+
+        .controls {
+            display: flex;
+            gap: 20px;
+            margin-bottom: 20px;
+            flex-wrap: wrap;
+            justify-content: center;
+        }
+
+        button {
+            padding: 15px 30px;
+            font-size: 16px;
+            border: none;
+            border-radius: 25px;
+            cursor: pointer;
+            transition: all 0.3s ease;
+            font-weight: bold;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+        }
+
+        #startBtn {
+            background: linear-gradient(45deg, #4CAF50, #45a049);
+            color: white;
+        }
+
+        #startBtn:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 5px 15px rgba(76, 175, 80, 0.4);
+        }
+
+        #stopBtn {
+            background: linear-gradient(45deg, #f44336, #da190b);
+            color: white;
+        }
+
+        #stopBtn:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 5px 15px rgba(244, 67, 54, 0.4);
+        }
+
+        .status-panel {
+            background: white;
+            border-radius: 15px;
+            padding: 20px;
+            box-shadow: 0 5px 15px rgba(0,0,0,0.2);
+            margin-bottom: 20px;
+            min-width: 300px;
+        }
+
+        .status-indicator {
+            padding: 15px;
+            border-radius: 10px;
+            margin: 10px 0;
+            font-weight: bold;
+            text-align: center;
+            font-size: 18px;
+        }
+
+        .status-normal {
+            background: linear-gradient(45deg, #e8f5e8, #c8e6c9);
+            color: #2e7d32;
+            border: 2px solid #4caf50;
+        }
+
+        .status-alert {
+            background: linear-gradient(45deg, #ffebee, #ffcdd2);
+            color: #c62828;
+            border: 2px solid #f44336;
+            animation: pulse 1s infinite;
+        }
+
+        .status-background {
+            background: linear-gradient(45deg, #e3f2fd, #bbdefb);
+            color: #1565c0;
+            border: 2px solid #2196f3;
+        }
+
+        @keyframes pulse {
+            0% { transform: scale(1); }
+            50% { transform: scale(1.05); }
+            100% { transform: scale(1); }
+        }
+
+        .info {
+            background: rgba(255, 255, 255, 0.9);
+            border-radius: 10px;
+            padding: 15px;
+            margin-top: 20px;
+            text-align: center;
+            max-width: 600px;
+        }
+
+        .loading {
+            text-align: center;
+            color: white;
+            font-size: 18px;
+            margin: 20px 0;
+        }
+    </style>
+</head>
+<body>
+    <h1>🏠 Casa Inteligente con Reconocimiento de Audio</h1>
+    
+    <div class="controls">
+        <button id="startBtn">🎤 Iniciar Reconocimiento</button>
+        <button id="stopBtn" disabled>⏹️ Detener</button>
+    </div>
+
+    <div class="status-panel">
+        <div id="statusIndicator" class="status-indicator status-normal">
+            🏠 Estado: Esperando...
+        </div>
+        <div id="confidenceLevel" style="text-align: center; margin-top: 10px; font-size: 14px;">
+            Confianza: 0%
+        </div>
+    </div>
+
+    <div id="canvas-container">
+        <div id="p5-canvas"></div>
+    </div>
+
+    <div class="info">
+        <h3>Instrucciones:</h3>
+        <p>• Haz clic en "Iniciar Reconocimiento" para comenzar</p>
+        <p>• La casa usa el modelo de Teachable Machine para detectar sonidos</p>
+        <p>• Los aplausos activarán la alarma "INTRUSOS ALERTA" y abrirán las puertas</p>
+        <p>• El ruido de fondo reproducirá música de fondo</p>
+        <p>• Asegúrate de permitir el acceso al micrófono y las notificaciones</p>
+    </div>
+
+    <div class="loading" id="loading">
+        Cargando sistema de reconocimiento de audio...
+    </div>
+
+    <script>
+        let recognizer;
+        let isListening = false;
+        let houseState = 'normal'; // 'normal', 'alert', 'background'
+        let doorOpen = false;
+        let backgroundMusic = null;
+        let alarmSound = null;
+
+        // Configuración de p5.js
+        function setup() {
+            let canvas = createCanvas(600, 400);
+            canvas.parent('p5-canvas');
+            background(240);
+            drawHouse();
+        }
+
+        function draw() {
+            background(240);
+            drawHouse();
+        }
+
+        function drawHouse() {
+            // Cielo
+            fill(135, 206, 235);
+            rect(0, 0, width, height * 0.6);
+            
+            // Suelo
+            fill(34, 139, 34);
+            rect(0, height * 0.6, width, height * 0.4);
+            
+            // Casa principal
+            fill(255, 182, 193); // Rosa claro
+            rect(150, 200, 300, 200);
+            
+            // Techo
+            fill(255, 105, 180); // Rosa más oscuro
+            triangle(100, 200, 300, 100, 500, 200);
+            
+            // Puerta principal
+            if (doorOpen) {
+                fill(139, 69, 19);
+                rect(280, 320, 40, 80);
+                // Puerta abierta
+                fill(139, 69, 19);
+                rect(320, 320, 40, 80);
+                // Manija
+                fill(255, 215, 0);
+                circle(350, 360, 8);
+            } else {
+                fill(139, 69, 19);
+                rect(280, 320, 80, 80);
+                // Manija
+                fill(255, 215, 0);
+                circle(350, 360, 8);
+            }
+            
+            // Ventanas
+            fill(255, 182, 193); // Rosa claro
+            rect(180, 250, 50, 50);
+            rect(370, 250, 50, 50);
+            
+            // Marcos de ventanas
+            stroke(0);
+            strokeWeight(3);
+            line(205, 250, 205, 300); // Línea vertical central
+            line(180, 275, 230, 275); // Línea horizontal central
+            line(395, 250, 395, 300); // Línea vertical central
+            line(370, 275, 420, 275); // Línea horizontal central
+            noStroke();
+            
+            // Chimenea
+            fill(139, 69, 19);
+            rect(400, 150, 30, 50);
+            
+            // Humo
+            if (houseState === 'alert') {
+                fill(100, 100, 100);
+                for (let i = 0; i < 3; i++) {
+                    circle(415 + i * 5, 140 - i * 10, 10 - i * 2);
+                }
+            }
+            
+            // Sol
+            fill(255, 255, 0);
+            circle(500, 80, 60);
+            
+            // Nubes
+            fill(255);
+            for (let i = 0; i < 3; i++) {
+                circle(100 + i * 30, 60, 30);
+                circle(120 + i * 30, 60, 25);
+            }
+        }
+
+        // Inicializar el reconocedor de audio
+        async function initRecognizer() {
+            try {
+                // Primero intentar cargar el modelo personalizado
+                try {
+                    const modelURL = 'https://teachablemachine.withgoogle.com/models/e_Jy8-eVWW/';
+                    recognizer = speechCommands.create('BROWSER_FFT', null, modelURL + 'model.json', modelURL + 'metadata.json');
+                    await recognizer.ensureModelLoaded();
+                    console.log('Modelo personalizado cargado correctamente');
+                } catch (customModelError) {
+                    console.log('No se pudo cargar el modelo personalizado, usando modelo por defecto');
+                    // Si falla, usar el modelo por defecto
+                    recognizer = speechCommands.create('BROWSER_FFT');
+                    await recognizer.ensureModelLoaded();
+                }
+                
+                // Obtener las etiquetas del modelo
+                const labels = recognizer.wordLabels();
+                console.log('Etiquetas del modelo:', labels);
+                
+                // Configurar las clases que queremos detectar
+                recognizer.listen((result) => {
+                    const scores = result.scores;
+                    const maxScore = Math.max(...scores);
+                    const maxIndex = scores.indexOf(maxScore);
+                    const detectedClass = labels[maxIndex];
+                    
+                    // Actualizar indicador de confianza
+                    document.getElementById('confidenceLevel').textContent = 
+                        `Confianza: ${Math.round(maxScore * 100)}% - Clase: ${detectedClass}`;
+                    
+                    console.log('Detección:', detectedClass, 'Confianza:', maxScore);
+                    
+                    // Detectar aplausos (buscar variaciones de "aplauso", "clap", "applause")
+                    if ((detectedClass.toLowerCase().includes('aplauso') || 
+                         detectedClass.toLowerCase().includes('clap') || 
+                         detectedClass.toLowerCase().includes('applause') ||
+                         detectedClass.toLowerCase().includes('noise')) && 
+                        maxScore > 0.7) {
+                        handleApplause();
+                    }
+                    // Detectar ruido de fondo (buscar variaciones de "ruido", "noise", "background")
+                    else if ((detectedClass.toLowerCase().includes('ruido') || 
+                              detectedClass.toLowerCase().includes('background') ||
+                              detectedClass.toLowerCase().includes('fondo') ||
+                              detectedClass.toLowerCase().includes('unknown')) && 
+                             maxScore > 0.7) {
+                        handleBackgroundNoise();
+                    }
+                    // Sin detección clara
+                    else {
+                        handleNormalState();
+                    }
+                }, {
+                    includeSpectrogram: true,
+                    probabilityThreshold: 0.7,
+                    invokeCallbackOnNoiseAndUnknown: true,
+                    overlapFactor: 0.5
+                });
+                
+                document.getElementById('loading').style.display = 'none';
+                console.log('Modelo de reconocimiento cargado correctamente');
+                
+            } catch (error) {
+                console.error('Error al cargar el modelo:', error);
+                document.getElementById('loading').innerHTML = 
+                    'Error al cargar el modelo. Usando detección básica de audio.';
+                
+                // Fallback: usar detección básica de audio
+                initBasicAudioDetection();
+            }
+        }
+
+        // Función de respaldo para detección básica de audio
+        function initBasicAudioDetection() {
+            console.log('Iniciando detección básica de audio');
+            
+            // Crear un analizador de audio básico
+            navigator.mediaDevices.getUserMedia({ audio: true })
+                .then(stream => {
+                    const audioContext = new (window.AudioContext || window.webkitAudioContext)();
+                    const analyser = audioContext.createAnalyser();
+                    const microphone = audioContext.createMediaStreamSource(stream);
+                    
+                    microphone.connect(analyser);
+                    analyser.fftSize = 256;
+                    
+                    const bufferLength = analyser.frequencyBinCount;
+                    const dataArray = new Uint8Array(bufferLength);
+                    
+                    function detectSound() {
+                        analyser.getByteFrequencyData(dataArray);
+                        
+                        // Calcular el volumen promedio
+                        let sum = 0;
+                        for (let i = 0; i < bufferLength; i++) {
+                            sum += dataArray[i];
+                        }
+                        const average = sum / bufferLength;
+                        
+                        // Actualizar indicador de confianza
+                        document.getElementById('confidenceLevel').textContent = 
+                            `Volumen: ${Math.round(average)}%`;
+                        
+                        // Detectar sonidos fuertes (aplausos)
+                        if (average > 80) {
+                            handleApplause();
+                        }
+                        // Detectar sonidos suaves (ruido de fondo)
+                        else if (average > 30) {
+                            handleBackgroundNoise();
+                        }
+                        // Silencio
+                        else {
+                            handleNormalState();
+                        }
+                        
+                        if (isListening) {
+                            requestAnimationFrame(detectSound);
+                        }
+                    }
+                    
+                    // Iniciar detección
+                    detectSound();
+                    
+                    document.getElementById('loading').style.display = 'none';
+                })
+                .catch(error => {
+                    console.error('Error al acceder al micrófono:', error);
+                    document.getElementById('loading').innerHTML = 
+                        'Error al acceder al micrófono. Verifica los permisos.';
+                });
+        }
+
+        function handleApplause() {
+            if (houseState !== 'alert') {
+                houseState = 'alert';
+                doorOpen = true;
+                
+                // Actualizar estado visual
+                updateStatusIndicator('🚨 INTRUSOS ALERTA', 'status-alert');
+                
+                // Reproducir alarma
+                playAlarm();
+                
+                // Notificación del navegador
+                if (Notification.permission === 'granted') {
+                    new Notification('🚨 ALERTA DE INTRUSOS', {
+                        body: 'Se detectaron aplausos - Puertas abiertas',
+                        icon: 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><text y=".9em" font-size="90">🚨</text></svg>'
+                    });
+                }
+                
+                console.log('¡Aplausos detectados! - Alerta de intrusos activada');
+            }
+        }
+
+        function handleBackgroundNoise() {
+            if (houseState !== 'background') {
+                houseState = 'background';
+                doorOpen = false;
+                
+                // Actualizar estado visual
+                updateStatusIndicator('🎵 Música de Fondo', 'status-background');
+                
+                // Reproducir música de fondo
+                playBackgroundMusic();
+                
+                // Notificación del navegador
+                if (Notification.permission === 'granted') {
+                    new Notification('🎵 Música de Fondo', {
+                        body: 'Se detectó ruido de fondo - Música activada',
+                        icon: 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><text y=".9em" font-size="90">🎵</text></svg>'
+                    });
+                }
+                
+                console.log('Ruido de fondo detectado - Música activada');
+            }
+        }
+
+        function handleNormalState() {
+            if (houseState !== 'normal') {
+                houseState = 'normal';
+                doorOpen = false;
+                
+                // Actualizar estado visual
+                updateStatusIndicator('🏠 Estado Normal', 'status-normal');
+                
+                // Detener música
+                stopAllAudio();
+                
+                console.log('Estado normal - Sin detección');
+            }
+        }
+
+        function updateStatusIndicator(text, className) {
+            const indicator = document.getElementById('statusIndicator');
+            indicator.textContent = text;
+            indicator.className = `status-indicator ${className}`;
+        }
+
+        function playAlarm() {
+            // Crear sonido de alarma usando Web Audio API
+            const audioContext = new (window.AudioContext || window.webkitAudioContext)();
+            const oscillator = audioContext.createOscillator();
+            const gainNode = audioContext.createGain();
+            
+            oscillator.connect(gainNode);
+            gainNode.connect(audioContext.destination);
+            
+            oscillator.frequency.setValueAtTime(800, audioContext.currentTime);
+            oscillator.frequency.setValueAtTime(600, audioContext.currentTime + 0.1);
+            oscillator.frequency.setValueAtTime(800, audioContext.currentTime + 0.2);
+            
+            gainNode.gain.setValueAtTime(0.3, audioContext.currentTime);
+            gainNode.gain.exponentialRampToValueAtTime(0.01, audioContext.currentTime + 0.5);
+            
+            oscillator.start(audioContext.currentTime);
+            oscillator.stop(audioContext.currentTime + 0.5);
+            
+            // Síntesis de voz para decir "INTRUSOS ALERTA"
+            if ('speechSynthesis' in window) {
+                const utterance = new SpeechSynthesisUtterance('INTRUSOS ALERTA');
+                utterance.volume = 1.0;
+                utterance.rate = 0.8;
+                utterance.pitch = 1.2;
+                utterance.lang = 'es-ES';
+                
+                // Buscar una voz en español
+                const voices = speechSynthesis.getVoices();
+                const spanishVoice = voices.find(voice => voice.lang.startsWith('es'));
+                if (spanishVoice) {
+                    utterance.voice = spanishVoice;
+                }
+                
+                speechSynthesis.speak(utterance);
+            }
+            
+            // Repetir la alarma cada 3 segundos
+            setTimeout(() => {
+                if (houseState === 'alert') {
+                    playAlarm();
+                }
+            }, 3000);
+        }
+
+        function playBackgroundMusic() {
+            // Crear melodía de fondo simple
+            const audioContext = new (window.AudioContext || window.webkitAudioContext)();
+            const notes = [261.63, 293.66, 329.63, 349.23, 392.00, 440.00, 493.88, 523.25]; // C4 a C5
+            
+            let currentNote = 0;
+            
+            function playNote() {
+                if (houseState === 'background') {
+                    const oscillator = audioContext.createOscillator();
+                    const gainNode = audioContext.createGain();
+                    
+                    oscillator.connect(gainNode);
+                    gainNode.connect(audioContext.destination);
+                    
+                    oscillator.frequency.setValueAtTime(notes[currentNote], audioContext.currentTime);
+                    oscillator.type = 'sine';
+                    
+                    gainNode.gain.setValueAtTime(0.1, audioContext.currentTime);
+                    gainNode.gain.exponentialRampToValueAtTime(0.01, audioContext.currentTime + 0.5);
+                    
+                    oscillator.start(audioContext.currentTime);
+                    oscillator.stop(audioContext.currentTime + 0.5);
+                    
+                    currentNote = (currentNote + 1) % notes.length;
+                    setTimeout(playNote, 600);
+                }
+            }
+            
+            playNote();
+        }
+
+        function stopAllAudio() {
+            // Detener síntesis de voz
+            if ('speechSynthesis' in window) {
+                speechSynthesis.cancel();
+            }
+            console.log('Deteniendo todos los sonidos');
+        }
+
+        // Event listeners para los botones
+        document.getElementById('startBtn').addEventListener('click', async () => {
+            if (!recognizer && !isListening) {
+                await initRecognizer();
+            }
+            
+            if (!isListening) {
+                isListening = true;
+                document.getElementById('startBtn').disabled = true;
+                document.getElementById('stopBtn').disabled = false;
+                
+                // Si tenemos recognizer, iniciarlo
+                if (recognizer && recognizer.start) {
+                    recognizer.start();
+                }
+                
+                // Solicitar permisos de notificación
+                if (Notification.permission === 'default') {
+                    Notification.requestPermission();
+                }
+            }
+        });
+
+        document.getElementById('stopBtn').addEventListener('click', () => {
+            if (isListening) {
+                // Si tenemos recognizer, pararlo
+                if (recognizer && recognizer.stop) {
+                    recognizer.stop();
+                }
+                
+                isListening = false;
+                document.getElementById('startBtn').disabled = false;
+                document.getElementById('stopBtn').disabled = true;
+                
+                handleNormalState();
+            }
+        });
+
+        // Inicializar la aplicación
+        window.addEventListener('load', () => {
+            console.log('Aplicación cargada');
+        });
+    </script>
+</body>
+</html>
